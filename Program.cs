@@ -48,10 +48,21 @@ namespace ConversorCDR
                 ForeColor = System.Drawing.Color.DimGray
             };
 
+            var instrucoes = new Label
+            {
+                Text = "Clique no botao abaixo: primeiro selecione a pasta onde estao os arquivos .cdr; "
+                     + "em seguida, selecione a pasta de destino onde os .png convertidos serao salvos.",
+                Dock = DockStyle.Top,
+                Height = 44,
+                TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
+                Padding = new Padding(10, 0, 10, 0)
+            };
+
             Controls.Add(log);
             Controls.Add(rodape);
             Controls.Add(progress);
             Controls.Add(btnIniciar);
+            Controls.Add(instrucoes);
         }
 
         private void BtnIniciar_Click(object sender, EventArgs e)
