@@ -21,7 +21,7 @@ namespace ConversorCDR
 
         public MainForm()
         {
-            Text = "Conversor de CDR para PNG - LC Confeccoes";
+            Text = "Conversor de CDR para PNG - Desenvolvido por Enrique Canato";
             Width = 640;
             Height = 420;
             StartPosition = FormStartPosition.CenterScreen;
@@ -38,7 +38,18 @@ namespace ConversorCDR
             btnIniciar = new Button { Text = "Selecionar pastas e converter", Dock = DockStyle.Top, Height = 40 };
             btnIniciar.Click += BtnIniciar_Click;
 
+            var rodape = new Label
+            {
+                Text = "Desenvolvido por Enrique Canato",
+                Dock = DockStyle.Bottom,
+                Height = 20,
+                TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
+                Font = new System.Drawing.Font("Segoe UI", 8, System.Drawing.FontStyle.Italic),
+                ForeColor = System.Drawing.Color.DimGray
+            };
+
             Controls.Add(log);
+            Controls.Add(rodape);
             Controls.Add(progress);
             Controls.Add(btnIniciar);
         }
