@@ -18,16 +18,22 @@ convertidos direto, sem precisar do CorelDRAW.
    - `ConversorCDR.exe`
    - `VGCoreInterop.dll`
 2. Dê duplo-clique em `ConversorCDR.exe`.
-3. Escolha o modo de saída:
+3. Escolha o que converter:
+   - **Somente TIFF/TIFF** — não abre o CorelDRAW. Pode rodar com o
+     desenhista trabalhando normalmente no Corel ao mesmo tempo.
+   - **Somente CDR** — abre o CorelDRAW por automação. Só rode quando
+     ninguém mais estiver usando o Corel (ex.: fim do expediente), porque
+     a automação usa a mesma instância do programa.
+4. Escolha o modo de qualidade:
    - **Qualidade máxima** — não redimensiona, só converte pra PNG.
    - **Tamanho do site** — redimensiona pra caber em 600x600 (preserva a
      proporção, nunca amplia imagem menor), do jeito que o site usa.
-4. Clique em **"Selecionar pastas e converter"**.
-5. Escolha a pasta com os arquivos `.cdr` e/ou `.tif`/`.tiff` e, em seguida, a
-   pasta onde deseja salvar os `.png` convertidos.
-6. Acompanhe o andamento na janela — mostra o arquivo atual, o progresso da
+5. Clique em **"Selecionar pastas e converter"**.
+6. Escolha a pasta com os arquivos e, em seguida, a pasta onde deseja salvar
+   os `.png` convertidos.
+7. Acompanhe o andamento na janela — mostra o arquivo atual, o progresso da
    pasta toda, e cada conversão (ou falha) aparece na lista.
-7. Ao final, um resumo mostra quantos arquivos foram convertidos com sucesso.
+8. Ao final, um resumo mostra quantos arquivos foram convertidos com sucesso.
    Um arquivo `log.txt` é criado ao lado do `.exe` com o mesmo histórico.
 
 Os `.cdr` são exportados em 300 DPI e passam por uma recompressão sem perdas

@@ -32,12 +32,14 @@ namespace ConversorCDR
         private Button btnIniciar;
         private RadioButton rbQualidadeMaxima;
         private RadioButton rbTamanhoSite;
+        private RadioButton rbSomenteTiff;
+        private RadioButton rbSomenteCdr;
 
         public MainForm()
         {
             Text = "Conversor de Imagens para PNG - Desenvolvido por Enrique Canato";
             Width = 640;
-            Height = 460;
+            Height = 510;
             StartPosition = FormStartPosition.CenterScreen;
 
             log = new TextBox
@@ -71,13 +73,39 @@ namespace ConversorCDR
 
             var instrucoes = new Label
             {
-                Text = "Clique no botao abaixo: primeiro selecione a pasta com os arquivos .cdr e/ou .tif/.tiff; "
-                     + "em seguida, selecione a pasta de destino onde os .png convertidos serao salvos.",
+                Text = "Escolha o que converter e a qualidade, depois clique no botao abaixo: primeiro selecione a "
+                     + "pasta com os arquivos, em seguida a pasta de destino onde os .png convertidos serao salvos.",
                 Dock = DockStyle.Top,
                 Height = 44,
                 TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
                 Padding = new Padding(10, 0, 10, 0)
             };
+
+            // Separado assim porque o CDR precisa abrir o CorelDRAW (via
+            // automacao) para converter, o que disputa a mesma instancia que
+            // o desenhista pode estar usando ao vivo — "somente TIFF" deixa
+            // rodar em paralelo sem incomodar, "somente CDR" fica pra rodar
+            // sozinho (ex.: fim de expediente).
+            rbSomenteTiff = new RadioButton
+            {
+                Text = "Somente TIFF/TIFF (não abre o CorelDRAW — pode rodar com o desenhista trabalhando)",
+                Checked = true,
+                AutoSize = true
+            };
+            rbSomenteCdr = new RadioButton
+            {
+                Text = "Somente CDR (abre o CorelDRAW — rodar sozinho, sem ninguém usando o Corel)",
+                AutoSize = true
+            };
+            var painelTipo = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 50,
+                FlowDirection = FlowDirection.TopDown,
+                Padding = new Padding(10, 4, 10, 4)
+            };
+            painelTipo.Controls.Add(rbSomenteTiff);
+            painelTipo.Controls.Add(rbSomenteCdr);
 
             rbQualidadeMaxima = new RadioButton
             {
@@ -105,6 +133,7 @@ namespace ConversorCDR
             Controls.Add(labelProgresso);
             Controls.Add(rodape);
             Controls.Add(progress);
+            Controls.Add(painelTipo);
             Controls.Add(painelQualidade);
             Controls.Add(btnIniciar);
             Controls.Add(instrucoes);
@@ -112,13 +141,13 @@ namespace ConversorCDR
 
         private void BtnIniciar_Click(object sender, EventArgs e)
         {
-            using (var fbdOrigem = new FolderBrowserDialog { Description = "Selecione a pasta com os arquivos .cdr e/ou .tif/.tiff" })
+            using (var fbdOrigem = new FolderBrowserDialog { Description = "Selecione a pasta com os arquivos" })
             {
                 if (fbdOrigem.ShowDialog() != DialogResult.OK) return;
                 using (var fbdDestino = new FolderBrowserDialog { Description = "Selecione a pasta onde salvar os PNG convertidos" })
                 {
                     if (fbdDestino.ShowDialog() != DialogResult.OK) return;
-                    Converter(fbdOrigem.SelectedPath, fbdDestino.SelectedPath, rbTamanhoSite.Checked);
+                    Converter(fbdOrigem.SelectedPath, fbdDestino.SelectedPath, rbTamanhoSite.Checked, rbSomenteTiff.Checked);
                 }
             }
         }
@@ -219,24 +248,27 @@ namespace ConversorCDR
             }
         }
 
-        public void Converter(string pastaOrigem, string pastaDestino, bool redimensionarParaSite)
+        public void Converter(string pastaOrigem, string pastaDestino, bool redimensionarParaSite, bool somenteTiff)
         {
             btnIniciar.Enabled = false;
 
-            var cdrs = Directory.GetFiles(pastaOrigem, "*.cdr");
-            var tiffs = Directory.GetFiles(pastaOrigem, "*.tif")
-                .Concat(Directory.GetFiles(pastaOrigem, "*.tiff"))
-                .Distinct()
-                .ToArray();
+            // Só um dos dois por vez — nunca abre o CorelDRAW no modo "somente
+            // TIFF", pra poder rodar junto com o desenhista trabalhando ao vivo.
+            var cdrs = somenteTiff ? new string[0] : Directory.GetFiles(pastaOrigem, "*.cdr");
+            var tiffs = somenteTiff
+                ? Directory.GetFiles(pastaOrigem, "*.tif").Concat(Directory.GetFiles(pastaOrigem, "*.tiff")).Distinct().ToArray()
+                : new string[0];
 
             progress.Minimum = 0;
             progress.Maximum = Math.Max(cdrs.Length + tiffs.Length, 1);
             progress.Value = 0;
 
-            Log(string.Format("Encontrados {0} arquivo(s) .cdr e {1} arquivo(s) .tif/.tiff.", cdrs.Length, tiffs.Length));
+            Log(somenteTiff
+                ? string.Format("Modo: somente TIFF/TIFF — encontrados {0} arquivo(s).", tiffs.Length)
+                : string.Format("Modo: somente CDR — encontrados {0} arquivo(s).", cdrs.Length));
             Log(redimensionarParaSite
-                ? string.Format("Modo: redimensionar pra {0}x{0} (tamanho do site).", TAMANHO_SITE_PX)
-                : "Modo: qualidade máxima (sem redimensionar).");
+                ? string.Format("Qualidade: redimensionar pra {0}x{0} (tamanho do site).", TAMANHO_SITE_PX)
+                : "Qualidade: máxima (sem redimensionar).");
 
             dynamic app = null;
             if (cdrs.Length > 0)
@@ -317,17 +349,20 @@ namespace ConversorCDR
         [STAThread]
         public static void Main(string[] args)
         {
-            // Modo linha de comando (origem, destino, [modo]) roda sem interface,
-            // usado para testes automatizados. modo = "site" redimensiona pra
-            // TAMANHO_SITE_PX; qualquer outro valor (ou omitido) usa qualidade máxima.
-            // Uso normal: duplo-clique, sem argumentos, abre a janela.
+            // Modo linha de comando (origem, destino, [qualidade], [tipo]) roda sem
+            // interface, usado para testes automatizados. qualidade = "site"
+            // redimensiona pra TAMANHO_SITE_PX, qualquer outro valor (ou omitido) usa
+            // qualidade máxima. tipo = "tiff" converte só TIFF, qualquer outro valor
+            // (ou omitido) converte só CDR. Uso normal: duplo-clique, sem
+            // argumentos, abre a janela.
             if (args.Length >= 2)
             {
                 var form = new MainForm();
                 bool redimensionar = args.Length >= 3 && string.Equals(args[2], "site", StringComparison.OrdinalIgnoreCase);
+                bool somenteTiff = args.Length >= 4 && string.Equals(args[3], "tiff", StringComparison.OrdinalIgnoreCase);
                 try
                 {
-                    form.Converter(args[0], args[1], redimensionar);
+                    form.Converter(args[0], args[1], redimensionar, somenteTiff);
                 }
                 catch (Exception ex)
                 {
