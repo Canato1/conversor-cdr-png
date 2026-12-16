@@ -32,8 +32,13 @@ convertidos direto, sem precisar do CorelDRAW.
 6. Escolha a pasta com os arquivos e, em seguida, a pasta onde deseja salvar
    os `.png` convertidos.
 7. Acompanhe o andamento na janela — mostra o arquivo atual, o progresso da
-   pasta toda, e cada conversão (ou falha) aparece na lista.
-8. Ao final, um resumo mostra quantos arquivos foram convertidos com sucesso.
+   pasta toda, e cada conversão (ou falha) aparece na lista. Se um arquivo
+   TIFF falhar, a linha de erro já mostra o motivo mais provável (ex.:
+   compressão ou modo de cor que o Windows não suporta), sem precisar
+   adivinhar.
+8. Pode clicar em **"Cancelar"** a qualquer momento — para depois de
+   terminar o arquivo que está sendo convertido no momento.
+9. Ao final, um resumo mostra quantos arquivos foram convertidos com sucesso.
    Um arquivo `log.txt` é criado ao lado do `.exe` com o mesmo histórico.
 
 Os `.cdr` são exportados em 300 DPI e passam por uma recompressão sem perdas

@@ -30,6 +30,8 @@ namespace ConversorCDR
         private ProgressBar progress;
         private Label labelProgresso;
         private Button btnIniciar;
+        private Button btnCancelar;
+        private volatile bool cancelado;
         private RadioButton rbQualidadeMaxima;
         private RadioButton rbTamanhoSite;
         private RadioButton rbSomenteTiff;
@@ -58,8 +60,23 @@ namespace ConversorCDR
                 TextAlign = System.Drawing.ContentAlignment.MiddleCenter
             };
             progress = new ProgressBar { Dock = DockStyle.Bottom, Height = 24 };
-            btnIniciar = new Button { Text = "Selecionar pastas e converter", Dock = DockStyle.Top, Height = 40 };
+            btnIniciar = new Button { Text = "Selecionar pastas e converter", Width = 480, Height = 40 };
             btnIniciar.Click += BtnIniciar_Click;
+            btnCancelar = new Button { Text = "Cancelar", Width = 100, Height = 40, Enabled = false, Margin = new Padding(8, 0, 0, 0) };
+            btnCancelar.Click += (s, e) =>
+            {
+                cancelado = true;
+                btnCancelar.Enabled = false;
+                Log("Cancelando... para depois de terminar o arquivo atual.");
+            };
+            var painelBotoes = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 40,
+                FlowDirection = FlowDirection.LeftToRight
+            };
+            painelBotoes.Controls.Add(btnIniciar);
+            painelBotoes.Controls.Add(btnCancelar);
 
             var rodape = new Label
             {
@@ -135,7 +152,7 @@ namespace ConversorCDR
             Controls.Add(progress);
             Controls.Add(painelTipo);
             Controls.Add(painelQualidade);
-            Controls.Add(btnIniciar);
+            Controls.Add(painelBotoes);
             Controls.Add(instrucoes);
         }
 
@@ -215,6 +232,103 @@ namespace ConversorCDR
             }
         }
 
+        private static readonly Dictionary<long, string> COMPRESSOES = new Dictionary<long, string>
+        {
+            { 1, "sem compressão" }, { 2, "CCITT 1D" }, { 3, "Group 3 Fax" }, { 4, "Group 4 Fax" },
+            { 5, "LZW" }, { 6, "JPEG (antigo)" }, { 7, "JPEG" }, { 8, "Deflate/ZIP" }, { 32773, "PackBits" },
+        };
+
+        private static readonly Dictionary<long, string> FOTOMETRICOS = new Dictionary<long, string>
+        {
+            { 0, "escala de cinza (0=branco)" }, { 1, "escala de cinza" }, { 2, "RGB" },
+            { 3, "paleta de cores" }, { 4, "máscara" }, { 5, "CMYK" }, { 6, "YCbCr" }, { 8, "CIELab" },
+        };
+
+        /// <summary>
+        /// Lê os tags básicos do cabeçalho IFD do TIFF (compressão, modo de cor,
+        /// bits por amostra) direto dos bytes do arquivo, sem depender do GDI+ —
+        /// é exatamente isso que o GDI+ não consegue decodificar (ex.: TIFF em
+        /// CMYK, que é comum em arquivo de gráfica/impressão) que faz o
+        /// `new Bitmap(...)` falhar com a mensagem genérica "Parâmetro inválido",
+        /// sem detalhe nenhum sobre o motivo real.
+        /// </summary>
+        private static string DescreverTiff(string caminho)
+        {
+            try
+            {
+                using (var fs = new FileStream(caminho, FileMode.Open, FileAccess.Read))
+                using (var br = new BinaryReader(fs))
+                {
+                    byte[] bom = br.ReadBytes(2);
+                    bool little;
+                    if (bom[0] == 0x49 && bom[1] == 0x49) little = true;
+                    else if (bom[0] == 0x4D && bom[1] == 0x4D) little = false;
+                    else return "cabeçalho TIFF não reconhecido";
+
+                    Func<ushort> lerU16 = () =>
+                    {
+                        byte[] b = br.ReadBytes(2);
+                        return little ? (ushort)(b[0] | (b[1] << 8)) : (ushort)(b[1] | (b[0] << 8));
+                    };
+                    Func<uint> lerU32 = () =>
+                    {
+                        byte[] b = br.ReadBytes(4);
+                        return little
+                            ? (uint)(b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24))
+                            : (uint)(b[3] | (b[2] << 8) | (b[1] << 16) | (b[0] << 24));
+                    };
+
+                    if (lerU16() != 42) return "número mágico do TIFF incorreto";
+
+                    uint offsetIfd = lerU32();
+                    fs.Seek(offsetIfd, SeekOrigin.Begin);
+                    ushort numEntradas = lerU16();
+
+                    var tags = new Dictionary<int, long>();
+                    for (int i = 0; i < numEntradas; i++)
+                    {
+                        ushort tag = lerU16();
+                        ushort tipo = lerU16();
+                        uint count = lerU32();
+                        long posValor = fs.Position;
+
+                        // SHORT (2 bytes) ou LONG (4 bytes): só cabe embutido no campo de 4
+                        // bytes quando count*tamanho <= 4 — do contrário o campo é, na
+                        // verdade, um offset pra outro lugar do arquivo (ex.: BitsPerSample
+                        // com mais de uma amostra). Só nos interessa o 1º valor de cada tag.
+                        if (tipo == 3) // SHORT
+                        {
+                            uint tamanho = count * 2;
+                            if (tamanho > 4) fs.Seek(lerU32(), SeekOrigin.Begin);
+                            tags[tag] = lerU16();
+                        }
+                        else if (tipo == 4) // LONG
+                        {
+                            uint tamanho = count * 4;
+                            if (tamanho > 4) fs.Seek(lerU32(), SeekOrigin.Begin);
+                            tags[tag] = lerU32();
+                        }
+
+                        fs.Seek(posValor + 4, SeekOrigin.Begin);
+                    }
+
+                    string compressao = tags.ContainsKey(259) && COMPRESSOES.ContainsKey(tags[259])
+                        ? COMPRESSOES[tags[259]] : "desconhecida (" + (tags.ContainsKey(259) ? tags[259].ToString() : "?") + ")";
+                    string fotometrico = tags.ContainsKey(262) && FOTOMETRICOS.ContainsKey(tags[262])
+                        ? FOTOMETRICOS[tags[262]] : "desconhecido (" + (tags.ContainsKey(262) ? tags[262].ToString() : "?") + ")";
+                    string bits = tags.ContainsKey(258) ? tags[258].ToString() : "?";
+                    string amostras = tags.ContainsKey(277) ? tags[277].ToString() : "?";
+
+                    return string.Format("compressão={0}, cor={1}, bits/amostra={2}, amostras/pixel={3}",
+                        compressao, fotometrico, bits, amostras);
+                }
+            }
+            catch (Exception ex)
+            {
+                return "não consegui ler os metadados (" + ex.Message + ")";
+            }
+        }
+
         private void ConverterCdr(dynamic app, string caminho, string caminhoSaida, bool redimensionarParaSite)
         {
             dynamic doc = null;
@@ -251,6 +365,8 @@ namespace ConversorCDR
         public void Converter(string pastaOrigem, string pastaDestino, bool redimensionarParaSite, bool somenteTiff)
         {
             btnIniciar.Enabled = false;
+            btnCancelar.Enabled = true;
+            cancelado = false;
 
             // Só um dos dois por vez — nunca abre o CorelDRAW no modo "somente
             // TIFF", pra poder rodar junto com o desenhista trabalhando ao vivo.
@@ -287,6 +403,7 @@ namespace ConversorCDR
                 {
                     Log("ERRO: nao consegui abrir o CorelDRAW. " + ex.Message);
                     btnIniciar.Enabled = true;
+                    btnCancelar.Enabled = false;
                     return;
                 }
             }
@@ -297,6 +414,7 @@ namespace ConversorCDR
 
             foreach (var caminho in cdrs)
             {
+                if (cancelado) break;
                 atual++;
                 string nome = Path.GetFileName(caminho);
                 string saida = Path.Combine(pastaDestino, Path.GetFileNameWithoutExtension(caminho) + ".png");
@@ -317,6 +435,7 @@ namespace ConversorCDR
 
             foreach (var caminho in tiffs)
             {
+                if (cancelado) break;
                 atual++;
                 string nome = Path.GetFileName(caminho);
                 string saida = Path.Combine(pastaDestino, Path.GetFileNameWithoutExtension(caminho) + ".png");
@@ -330,7 +449,7 @@ namespace ConversorCDR
                 }
                 catch (Exception ex)
                 {
-                    Log("  FALHOU: " + ex.Message);
+                    Log("  FALHOU: " + ex.Message + " [" + DescreverTiff(caminho) + "]");
                 }
                 progress.Value++;
             }
@@ -340,10 +459,13 @@ namespace ConversorCDR
                 try { app.Quit(); } catch { }
             }
 
-            labelProgresso.Text = string.Format("Concluído: {0} de {1} convertido(s).", convertidos, total);
+            labelProgresso.Text = cancelado
+                ? string.Format("Cancelado: {0} de {1} convertido(s) até agora.", convertidos, total)
+                : string.Format("Concluído: {0} de {1} convertido(s).", convertidos, total);
             Log("");
             Log(labelProgresso.Text);
             btnIniciar.Enabled = true;
+            btnCancelar.Enabled = false;
         }
 
         [STAThread]
