@@ -3,17 +3,25 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Reflection;
+using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using ImageMagick;
 using VGCoreInterop;
 
+// AssemblyVersion é também a versão que o auto-updater compara contra a tag
+// do GitHub Release (ver VerificarAtualizacaoAsync) — releasar uma versão
+// nova sem bumpar este número aqui faz o updater nunca detectar a própria
+// atualização. Manter sempre igual à tag publicada (ex.: tag "v1.6.0" ->
+// "1.6.0.0" aqui).
 [assembly: AssemblyTitle("Conversor de Imagens para PNG")]
 [assembly: AssemblyProduct("Conversor de Imagens para PNG - LC Confeccoes")]
 [assembly: AssemblyCompany("Enrique Canato")]
 [assembly: AssemblyCopyright("Desenvolvido por Enrique Canato")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 namespace ConversorCDR
 {
@@ -99,12 +107,12 @@ namespace ConversorCDR
 
             // Separado assim porque o CDR precisa abrir o CorelDRAW (via
             // automacao) para converter, o que disputa a mesma instancia que
-            // o desenhista pode estar usando ao vivo — "somente TIFF" deixa
-            // rodar em paralelo sem incomodar, "somente CDR" fica pra rodar
-            // sozinho (ex.: fim de expediente).
+            // o desenhista pode estar usando ao vivo — "TIFF/PNG/JPG/JPEG"
+            // deixa rodar em paralelo sem incomodar, "somente CDR" fica pra
+            // rodar sozinho (ex.: fim de expediente).
             rbSomenteTiff = new RadioButton
             {
-                Text = "Somente TIFF/TIFF (não abre o CorelDRAW — pode rodar com o desenhista trabalhando)",
+                Text = "TIFF, PNG, JPG/JPEG (não abre o CorelDRAW — pode rodar com o desenhista trabalhando)",
                 Checked = true,
                 AutoSize = true
             };
@@ -153,6 +161,12 @@ namespace ConversorCDR
             Controls.Add(painelQualidade);
             Controls.Add(painelBotoes);
             Controls.Add(instrucoes);
+
+            // Só depois da janela já estar visível — nunca atrasa a abertura do
+            // programa esperando a rede. Melhor esforço: qualquer falha (sem
+            // internet, GitHub fora do ar) só vira uma linha no log, nunca trava
+            // o uso normal do conversor.
+            Shown += async (s, e) => await VerificarAtualizacaoAsync();
         }
 
         private void BtnIniciar_Click(object sender, EventArgs e)
@@ -361,19 +375,23 @@ namespace ConversorCDR
             btnCancelar.Enabled = true;
             cancelado = false;
 
-            // Só um dos dois por vez — nunca abre o CorelDRAW no modo "somente
-            // TIFF", pra poder rodar junto com o desenhista trabalhando ao vivo.
+            // Só um dos dois por vez — nunca abre o CorelDRAW no modo
+            // "TIFF/PNG/JPG/JPEG", pra poder rodar junto com o desenhista
+            // trabalhando ao vivo. PNG/JPG entram no mesmo balde do TIFF: nenhum
+            // dos três precisa do CorelDRAW, e todos passam pelo mesmo
+            // `SalvarImagemFinal` (Magick.NET lê qualquer um direto).
             var cdrs = somenteTiff ? new string[0] : Directory.GetFiles(pastaOrigem, "*.cdr");
-            var tiffs = somenteTiff
-                ? Directory.GetFiles(pastaOrigem, "*.tif").Concat(Directory.GetFiles(pastaOrigem, "*.tiff")).Distinct().ToArray()
+            var extensoesRaster = new[] { "*.tif", "*.tiff", "*.png", "*.jpg", "*.jpeg" };
+            var imagensRaster = somenteTiff
+                ? extensoesRaster.SelectMany(padrao => Directory.GetFiles(pastaOrigem, padrao)).Distinct().ToArray()
                 : new string[0];
 
             progress.Minimum = 0;
-            progress.Maximum = Math.Max(cdrs.Length + tiffs.Length, 1);
+            progress.Maximum = Math.Max(cdrs.Length + imagensRaster.Length, 1);
             progress.Value = 0;
 
             Log(somenteTiff
-                ? string.Format("Modo: somente TIFF/TIFF — encontrados {0} arquivo(s).", tiffs.Length)
+                ? string.Format("Modo: TIFF/PNG/JPG/JPEG — encontrados {0} arquivo(s).", imagensRaster.Length)
                 : string.Format("Modo: somente CDR — encontrados {0} arquivo(s).", cdrs.Length));
             Log(redimensionarParaSite
                 ? string.Format("Qualidade: redimensionar pra {0}x{0} e salvar em WebP (tamanho do site).", TAMANHO_SITE_PX)
@@ -402,7 +420,7 @@ namespace ConversorCDR
             }
 
             int convertidos = 0;
-            int total = cdrs.Length + tiffs.Length;
+            int total = cdrs.Length + imagensRaster.Length;
             int atual = 0;
             // Tamanho do site -> WebP (menor, mantém transparência, melhor
             // pra carregar no 4G do celular). Qualidade máxima -> PNG.
@@ -429,7 +447,13 @@ namespace ConversorCDR
                 progress.Value++;
             }
 
-            foreach (var caminho in tiffs)
+            // TIFF/PNG/JPG/JPEG agora correm juntos nesta mesma pasta: um
+            // "estampa1.png" e um "estampa1.jpg" lado a lado gerariam os dois o
+            // mesmo "estampa1" + extensaoSaida, e o segundo sobrescreveria o
+            // primeiro em silêncio. Detecta esse choque e pula o segundo,
+            // avisando no log, em vez de perder uma conversão sem dizer nada.
+            var nomesGerados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var caminho in imagensRaster)
             {
                 if (cancelado) break;
                 atual++;
@@ -437,6 +461,13 @@ namespace ConversorCDR
                 string saida = Path.Combine(pastaDestino, Path.GetFileNameWithoutExtension(caminho) + extensaoSaida);
                 labelProgresso.Text = string.Format("Arquivo {0} de {1} — {2}", atual, total, nome);
                 Log("Convertendo " + nome + "...");
+                if (!nomesGerados.Add(Path.GetFileName(saida)))
+                {
+                    Log("  PULADO: já existe \"" + Path.GetFileName(saida) + "\" gerado por outro arquivo desta mesma leva "
+                        + "(mesmo nome, extensão de origem diferente) — renomeie um dos dois antes de converter.");
+                    progress.Value++;
+                    continue;
+                }
                 try
                 {
                     SalvarImagemFinal(caminho, saida, redimensionarParaSite);
@@ -445,7 +476,12 @@ namespace ConversorCDR
                 }
                 catch (Exception ex)
                 {
-                    Log("  FALHOU: " + ex.Message + " [" + DescreverTiff(caminho) + "]");
+                    // DescreverTiff só faz sentido pro formato TIFF (lê o cabeçalho
+                    // IFD específico dele) — pra PNG/JPG o erro já vem claro do
+                    // Magick.NET sozinho, sem diagnóstico extra.
+                    bool ehTiff = nome.EndsWith(".tif", StringComparison.OrdinalIgnoreCase)
+                        || nome.EndsWith(".tiff", StringComparison.OrdinalIgnoreCase);
+                    Log("  FALHOU: " + ex.Message + (ehTiff ? " [" + DescreverTiff(caminho) + "]" : ""));
                 }
                 progress.Value++;
             }
@@ -462,6 +498,128 @@ namespace ConversorCDR
             Log(labelProgresso.Text);
             btnIniciar.Enabled = true;
             btnCancelar.Enabled = false;
+        }
+
+        private const string REPO_OWNER = "Canato1";
+        private const string REPO_NAME = "conversor-cdr-png";
+        private const string NOME_EXE = "ConversorCDR.exe";
+
+        // "1.6.0" -> Version(1,6,0,0) — sempre 4 campos, pra nunca comparar
+        // errado contra o AssemblyVersion (que também tem 4) por causa do -1
+        // que o .NET usa internamente pra Build/Revision "não informado".
+        private static Version NormalizarVersao(string texto)
+        {
+            var partes = texto.Split('.');
+            int[] campos = new int[4];
+            for (int i = 0; i < 4; i++)
+            {
+                int n;
+                campos[i] = i < partes.Length && int.TryParse(partes[i], out n) ? n : 0;
+            }
+            return new Version(campos[0], campos[1], campos[2], campos[3]);
+        }
+
+        /// <summary>
+        /// Confere o último release do repositório público no GitHub
+        /// (Canato1/conversor-cdr-png) contra a versão deste .exe rodando
+        /// agora; se tiver uma mais nova, pergunta e — com "Sim" — baixa o
+        /// novo .exe, fecha este processo e deixa um script tocar a troca
+        /// (não dá pra sobrescrever o próprio .exe em execução no Windows).
+        /// </summary>
+        private async Task VerificarAtualizacaoAsync()
+        {
+            try
+            {
+                var versaoAtual = Assembly.GetExecutingAssembly().GetName().Version;
+                using (var http = new HttpClient())
+                {
+                    http.DefaultRequestHeaders.UserAgent.ParseAdd("ConversorCDR-AutoUpdater");
+                    http.Timeout = TimeSpan.FromSeconds(10);
+                    string url = string.Format("https://api.github.com/repos/{0}/{1}/releases/latest", REPO_OWNER, REPO_NAME);
+                    string json = await http.GetStringAsync(url);
+
+                    using (var doc = JsonDocument.Parse(json))
+                    {
+                        string tag = doc.RootElement.GetProperty("tag_name").GetString();
+                        if (string.IsNullOrEmpty(tag)) return;
+                        var versaoRemota = NormalizarVersao(tag.TrimStart('v', 'V'));
+                        if (versaoRemota <= versaoAtual) return;
+
+                        string assetUrl = null;
+                        foreach (var asset in doc.RootElement.GetProperty("assets").EnumerateArray())
+                        {
+                            if (string.Equals(asset.GetProperty("name").GetString(), NOME_EXE, StringComparison.OrdinalIgnoreCase))
+                            {
+                                assetUrl = asset.GetProperty("browser_download_url").GetString();
+                                break;
+                            }
+                        }
+                        if (string.IsNullOrEmpty(assetUrl)) return;
+
+                        var resposta = MessageBox.Show(
+                            this,
+                            string.Format(
+                                "Nova versão disponível: v{0} (atual: v{1}).\n\nBaixar e atualizar agora? O programa vai fechar e reabrir sozinho.",
+                                versaoRemota, versaoAtual),
+                            "Atualização disponível",
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Information);
+                        if (resposta != DialogResult.Yes) return;
+
+                        Log("Baixando atualização v" + versaoRemota + "...");
+                        // Process.GetCurrentProcess().MainModule.FileName funciona no
+                        // publish single-file — Assembly.Location (como o log.txt já
+                        // ensinou) sempre volta vazio nesse modo.
+                        string exeAtual = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+                        string exeNovo = exeAtual + ".update";
+
+                        var bytes = await http.GetByteArrayAsync(assetUrl);
+                        File.WriteAllBytes(exeNovo, bytes);
+
+                        AplicarAtualizacaoEFechar(exeAtual, exeNovo);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Não foi possível verificar atualização: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// O .exe atual não pode se auto-substituir enquanto está rodando — um
+        /// script em bat, disparado já fora deste processo, espera este
+        /// processo soltar o arquivo (tentando apagar em loop), troca pelo novo
+        /// e reabre. O próprio script se apaga no final.
+        /// </summary>
+        private void AplicarAtualizacaoEFechar(string exeAtual, string exeNovo)
+        {
+            string bat = Path.Combine(Path.GetTempPath(), "conversorcdr-update-" + Guid.NewGuid().ToString("N") + ".bat");
+            string conteudo =
+                "@echo off\r\n" +
+                "ping 127.0.0.1 -n 2 >nul\r\n" +
+                ":retry\r\n" +
+                "del \"" + exeAtual + "\" >nul 2>nul\r\n" +
+                "if exist \"" + exeAtual + "\" (\r\n" +
+                "  ping 127.0.0.1 -n 2 >nul\r\n" +
+                "  goto retry\r\n" +
+                ")\r\n" +
+                "move /y \"" + exeNovo + "\" \"" + exeAtual + "\"\r\n" +
+                "start \"\" \"" + exeAtual + "\"\r\n" +
+                "del \"%~f0\"\r\n";
+            File.WriteAllText(bat, conteudo);
+
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = bat,
+                UseShellExecute = true,
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+                CreateNoWindow = true,
+            };
+            System.Diagnostics.Process.Start(psi);
+
+            Log("Atualização baixada. Fechando para aplicar...");
+            System.Windows.Forms.Application.Exit();
         }
 
         [STAThread]

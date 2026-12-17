@@ -1,16 +1,21 @@
 # Conversor de Imagens para PNG/WebP
 
-Ferramenta simples para converter, em lote, arquivos `.cdr` (CorelDRAW) e
-`.tif`/`.tiff` em imagens `.png` ou `.webp`. Os `.cdr` usam o próprio motor do
-CorelDRAW (por automação) para garantir fidelidade ao arquivo original; os
-TIF/TIFF são convertidos direto, sem precisar do CorelDRAW.
+Ferramenta simples para converter, em lote, arquivos `.cdr` (CorelDRAW),
+`.tif`/`.tiff`, `.png` e `.jpg`/`.jpeg` em imagens `.png` ou `.webp`. Os `.cdr`
+usam o próprio motor do CorelDRAW (por automação) para garantir fidelidade ao
+arquivo original; os demais formatos são convertidos direto, sem precisar do
+CorelDRAW.
+
+Confere sozinha, a cada abertura, se existe uma versão mais nova publicada
+aqui no GitHub — se tiver, pergunta antes de baixar e atualizar (ver
+"Atualização automática" abaixo).
 
 ## Requisitos
 
 - Windows
 - **CorelDRAW 2026 instalado e licenciado** na mesma máquina — só é
-  necessário se a pasta tiver arquivos `.cdr`. Se só tiver TIF/TIFF, a
-  ferramenta funciona sem o CorelDRAW instalado.
+  necessário se a pasta tiver arquivos `.cdr`. Se só tiver
+  TIF/TIFF/PNG/JPG/JPEG, a ferramenta funciona sem o CorelDRAW instalado.
 
 ## Como usar
 
@@ -19,8 +24,11 @@ TIF/TIFF são convertidos direto, sem precisar do CorelDRAW.
    na máquina.
 2. Dê duplo-clique em `ConversorCDR.exe`.
 3. Escolha o que converter:
-   - **Somente TIFF/TIFF** — não abre o CorelDRAW. Pode rodar com o
-     desenhista trabalhando normalmente no Corel ao mesmo tempo.
+   - **TIFF, PNG, JPG/JPEG** — não abre o CorelDRAW. Pode rodar com o
+     desenhista trabalhando normalmente no Corel ao mesmo tempo. Se a pasta
+     tiver, por exemplo, um `estampa1.png` e um `estampa1.jpg` com o mesmo
+     nome, só o primeiro é convertido — o segundo aparece como "PULADO" no
+     log, pra não sobrescrever o resultado do primeiro em silêncio.
    - **Somente CDR** — abre o CorelDRAW por automação. Só rode quando
      ninguém mais estiver usando o Corel (ex.: fim do expediente), porque
      a automação usa a mesma instância do programa.
@@ -46,6 +54,17 @@ TIF/TIFF são convertidos direto, sem precisar do CorelDRAW.
 Os `.cdr` são exportados em 300 DPI e passam por uma recompressão sem perdas
 pra reduzir o tamanho final do arquivo; esse mesmo passo de recompressão vale
 pros TIF/TIFF convertidos.
+
+## Atualização automática
+
+Toda vez que o programa abre, ele confere em segundo plano se existe uma
+versão mais nova publicada na aba [Releases](../../releases) deste
+repositório. Se tiver, aparece uma pergunta: "Nova versão disponível,
+baixar e atualizar agora?". Respondendo que sim, o programa baixa o novo
+`.exe`, fecha sozinho, troca o arquivo e reabre já na versão nova — não
+precisa baixar nada manualmente. Sem internet ou com o GitHub fora do ar,
+a checagem simplesmente falha em silêncio (só uma linha no log) e o
+programa funciona normalmente.
 
 ## Observações
 
