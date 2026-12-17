@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -182,62 +180,24 @@ namespace ConversorCDR
             System.Windows.Forms.Application.DoEvents();
         }
 
-        /// <summary>
-        /// Redimensiona preservando a proporção, só encolhendo (nunca amplia)
-        /// — mesma regra do `fit: "inside", withoutEnlargement: true` do sharp
-        /// usado no servidor.
-        /// </summary>
-        private static System.Drawing.Bitmap RedimensionarSeNecessario(System.Drawing.Bitmap original, int maxPx)
-        {
-            if (original.Width <= maxPx && original.Height <= maxPx) return null;
-
-            double escala = Math.Min((double)maxPx / original.Width, (double)maxPx / original.Height);
-            int novaLargura = Math.Max(1, (int)Math.Round(original.Width * escala));
-            int novaAltura = Math.Max(1, (int)Math.Round(original.Height * escala));
-
-            var redimensionada = new System.Drawing.Bitmap(novaLargura, novaAltura);
-            using (var g = Graphics.FromImage(redimensionada))
-            {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.SmoothingMode = SmoothingMode.HighQuality;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.DrawImage(original, 0, 0, novaLargura, novaAltura);
-            }
-            return redimensionada;
-        }
+        // Qualidade da compressão lossy do WebP no modo "tamanho do site" —
+        // 82 fica visualmente idêntico ao PNG pra estampa (texto/ilustração,
+        // não foto) e ainda assim bem menor, bom pra carregar no 4G.
+        private const int QUALIDADE_WEBP_SITE = 82;
 
         /// <summary>
-        /// Reencoda `original` como PNG em `caminhoSaida`, redimensionando
-        /// antes se `redimensionarParaSite` estiver marcado. Reabrir e
-        /// regravar com o codificador PNG do .NET também reduz bastante o
-        /// tamanho do PNG exportado pelo CorelDRAW, sem alterar pixel nenhum
-        /// quando não há redimensionamento.
+        /// Usa o Magick.NET pra ler qualquer formato de origem (inclusive TIFF
+        /// em CMYK, que o GDI+ não decodifica — comum em arquivo de
+        /// gráfica/impressão exportado do CorelDRAW, estoura "Parâmetro
+        /// inválido" sem detalhe nenhum) e grava no formato final certo:
+        /// WebP redimensionado (só encolhe, nunca amplia) pro tamanho do
+        /// site — mantém transparência e fica bem mais leve que PNG pra
+        /// carregar no 4G do celular — ou PNG sem redimensionar na
+        /// qualidade máxima.
         /// </summary>
-        private static void SalvarComoPng(System.Drawing.Bitmap original, string caminhoSaida, bool redimensionarParaSite)
+        private static void SalvarImagemFinal(string caminhoOrigem, string caminhoSaida, bool redimensionarParaSite)
         {
-            System.Drawing.Bitmap redimensionada = redimensionarParaSite ? RedimensionarSeNecessario(original, TAMANHO_SITE_PX) : null;
-            try
-            {
-                var final = redimensionada ?? original;
-                final.Save(caminhoSaida, ImageFormat.Png);
-            }
-            finally
-            {
-                if (redimensionada != null) redimensionada.Dispose();
-            }
-        }
-
-        /// <summary>
-        /// Usa o Magick.NET em vez do GDI+ (<see cref="System.Drawing.Bitmap"/>)
-        /// pra ler o TIFF — o GDI+ não decodifica TIFF em CMYK (comum em
-        /// arquivo de gráfica/impressão exportado do CorelDRAW), e estoura
-        /// "Parâmetro inválido" sem detalhe nenhum. O Magick.NET lê CMYK (com
-        /// ou sem canal extra) e converte pra sRGB corretamente antes de
-        /// salvar como PNG.
-        /// </summary>
-        private void ConverterTiff(string caminho, string caminhoSaida, bool redimensionarParaSite)
-        {
-            using (var imagem = new MagickImage(caminho))
+            using (var imagem = new MagickImage(caminhoOrigem))
             {
                 if (imagem.ColorSpace == ColorSpace.CMYK)
                 {
@@ -247,13 +207,16 @@ namespace ConversorCDR
                 {
                     var geometria = new MagickGeometry((uint)TAMANHO_SITE_PX, (uint)TAMANHO_SITE_PX)
                     {
-                        // Só encolhe (nunca amplia) — mesma regra do
-                        // `RedimensionarSeNecessario` usado no caminho do CDR.
                         Greater = true,
                     };
                     imagem.Resize(geometria);
+                    imagem.Quality = QUALIDADE_WEBP_SITE;
+                    imagem.Format = MagickFormat.WebP;
                 }
-                imagem.Format = MagickFormat.Png;
+                else
+                {
+                    imagem.Format = MagickFormat.Png;
+                }
                 imagem.Write(caminhoSaida);
             }
         }
@@ -358,6 +321,12 @@ namespace ConversorCDR
         private void ConverterCdr(dynamic app, string caminho, string caminhoSaida, bool redimensionarParaSite)
         {
             dynamic doc = null;
+            // O CorelDRAW só exporta em PNG — a extensão final (`caminhoSaida`)
+            // pode ser `.webp` no modo "tamanho do site", então exporta sempre
+            // pra um PNG temporário e deixa o `SalvarImagemFinal` gravar no
+            // formato certo no caminho de verdade.
+            string exportTemp = Path.Combine(
+                Path.GetDirectoryName(caminhoSaida), Path.GetFileNameWithoutExtension(caminhoSaida) + ".cdr-export.png");
             try
             {
                 doc = app.OpenDocument(caminho, 0);
@@ -369,7 +338,7 @@ namespace ConversorCDR
                 dynamic area = app.CreateRect(0, 0, pagina.SizeWidth, pagina.SizeHeight);
 
                 dynamic filtro = doc.ExportBitmap(
-                    caminhoSaida, (int)cdrFilter.cdrPNG, (int)cdrExportRange.cdrCurrentPage, (int)cdrImageType.cdrRGBColorImage,
+                    exportTemp, (int)cdrFilter.cdrPNG, (int)cdrExportRange.cdrCurrentPage, (int)cdrImageType.cdrRGBColorImage,
                     0, 0, 300, 300, (int)cdrAntiAliasingType.cdrNormalAntiAliasing,
                     false, true, true, true, (int)cdrCompressionType.cdrCompressionZIP,
                     opcoesPaleta, area);
@@ -377,14 +346,12 @@ namespace ConversorCDR
                 doc.Close();
                 doc = null;
 
-                using (var exportado = new System.Drawing.Bitmap(caminhoSaida))
-                {
-                    SalvarComoPng(exportado, caminhoSaida, redimensionarParaSite);
-                }
+                SalvarImagemFinal(exportTemp, caminhoSaida, redimensionarParaSite);
             }
             finally
             {
                 try { if (doc != null) doc.Close(); } catch { }
+                try { if (File.Exists(exportTemp)) File.Delete(exportTemp); } catch { }
             }
         }
 
@@ -409,8 +376,8 @@ namespace ConversorCDR
                 ? string.Format("Modo: somente TIFF/TIFF — encontrados {0} arquivo(s).", tiffs.Length)
                 : string.Format("Modo: somente CDR — encontrados {0} arquivo(s).", cdrs.Length));
             Log(redimensionarParaSite
-                ? string.Format("Qualidade: redimensionar pra {0}x{0} (tamanho do site).", TAMANHO_SITE_PX)
-                : "Qualidade: máxima (sem redimensionar).");
+                ? string.Format("Qualidade: redimensionar pra {0}x{0} e salvar em WebP (tamanho do site).", TAMANHO_SITE_PX)
+                : "Qualidade: máxima (sem redimensionar, PNG).");
 
             dynamic app = null;
             if (cdrs.Length > 0)
@@ -437,13 +404,16 @@ namespace ConversorCDR
             int convertidos = 0;
             int total = cdrs.Length + tiffs.Length;
             int atual = 0;
+            // Tamanho do site -> WebP (menor, mantém transparência, melhor
+            // pra carregar no 4G do celular). Qualidade máxima -> PNG.
+            string extensaoSaida = redimensionarParaSite ? ".webp" : ".png";
 
             foreach (var caminho in cdrs)
             {
                 if (cancelado) break;
                 atual++;
                 string nome = Path.GetFileName(caminho);
-                string saida = Path.Combine(pastaDestino, Path.GetFileNameWithoutExtension(caminho) + ".png");
+                string saida = Path.Combine(pastaDestino, Path.GetFileNameWithoutExtension(caminho) + extensaoSaida);
                 labelProgresso.Text = string.Format("Arquivo {0} de {1} — {2}", atual, total, nome);
                 Log("Convertendo " + nome + "...");
                 try
@@ -464,12 +434,12 @@ namespace ConversorCDR
                 if (cancelado) break;
                 atual++;
                 string nome = Path.GetFileName(caminho);
-                string saida = Path.Combine(pastaDestino, Path.GetFileNameWithoutExtension(caminho) + ".png");
+                string saida = Path.Combine(pastaDestino, Path.GetFileNameWithoutExtension(caminho) + extensaoSaida);
                 labelProgresso.Text = string.Format("Arquivo {0} de {1} — {2}", atual, total, nome);
                 Log("Convertendo " + nome + "...");
                 try
                 {
-                    ConverterTiff(caminho, saida, redimensionarParaSite);
+                    SalvarImagemFinal(caminho, saida, redimensionarParaSite);
                     convertidos++;
                     Log("  OK -> " + Path.GetFileName(saida));
                 }

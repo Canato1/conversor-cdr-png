@@ -1,9 +1,9 @@
-# Conversor de Imagens para PNG
+# Conversor de Imagens para PNG/WebP
 
 Ferramenta simples para converter, em lote, arquivos `.cdr` (CorelDRAW) e
-`.tif`/`.tiff` em imagens `.png`. Os `.cdr` usam o próprio motor do CorelDRAW
-(por automação) para garantir fidelidade ao arquivo original; os TIF/TIFF são
-convertidos direto, sem precisar do CorelDRAW.
+`.tif`/`.tiff` em imagens `.png` ou `.webp`. Os `.cdr` usam o próprio motor do
+CorelDRAW (por automação) para garantir fidelidade ao arquivo original; os
+TIF/TIFF são convertidos direto, sem precisar do CorelDRAW.
 
 ## Requisitos
 
@@ -25,9 +25,11 @@ convertidos direto, sem precisar do CorelDRAW.
      ninguém mais estiver usando o Corel (ex.: fim do expediente), porque
      a automação usa a mesma instância do programa.
 4. Escolha o modo de qualidade:
-   - **Qualidade máxima** — não redimensiona, só converte pra PNG.
+   - **Qualidade máxima** — não redimensiona, converte pra PNG.
    - **Tamanho do site** — redimensiona pra caber em 600x600 (preserva a
-     proporção, nunca amplia imagem menor), do jeito que o site usa.
+     proporção, nunca amplia imagem menor) e salva em **WebP** — mantém a
+     transparência e fica bem mais leve que PNG, carrega mais rápido no
+     4G do celular.
 5. Clique em **"Selecionar pastas e converter"**.
 6. Escolha a pasta com os arquivos e, em seguida, a pasta onde deseja salvar
    os `.png` convertidos.
