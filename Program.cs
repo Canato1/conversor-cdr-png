@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
+using ImageMagick;
 using VGCoreInterop;
 
 [assembly: AssemblyTitle("Conversor de Imagens para PNG")]
@@ -169,8 +170,10 @@ namespace ConversorCDR
             }
         }
 
-        private static readonly string LogFilePath = Path.Combine(
-            Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "log.txt");
+        // AppContext.BaseDirectory funciona tanto no build normal quanto no
+        // publish single-file — Assembly.Location sempre retorna vazio
+        // nesse último caso, o que quebraria o log na primeira gravação.
+        private static readonly string LogFilePath = Path.Combine(AppContext.BaseDirectory, "log.txt");
 
         private void Log(string msg)
         {
@@ -224,11 +227,34 @@ namespace ConversorCDR
             }
         }
 
+        /// <summary>
+        /// Usa o Magick.NET em vez do GDI+ (<see cref="System.Drawing.Bitmap"/>)
+        /// pra ler o TIFF — o GDI+ não decodifica TIFF em CMYK (comum em
+        /// arquivo de gráfica/impressão exportado do CorelDRAW), e estoura
+        /// "Parâmetro inválido" sem detalhe nenhum. O Magick.NET lê CMYK (com
+        /// ou sem canal extra) e converte pra sRGB corretamente antes de
+        /// salvar como PNG.
+        /// </summary>
         private void ConverterTiff(string caminho, string caminhoSaida, bool redimensionarParaSite)
         {
-            using (var bitmap = new System.Drawing.Bitmap(caminho))
+            using (var imagem = new MagickImage(caminho))
             {
-                SalvarComoPng(bitmap, caminhoSaida, redimensionarParaSite);
+                if (imagem.ColorSpace == ColorSpace.CMYK)
+                {
+                    imagem.ColorSpace = ColorSpace.sRGB;
+                }
+                if (redimensionarParaSite)
+                {
+                    var geometria = new MagickGeometry((uint)TAMANHO_SITE_PX, (uint)TAMANHO_SITE_PX)
+                    {
+                        // Só encolhe (nunca amplia) — mesma regra do
+                        // `RedimensionarSeNecessario` usado no caminho do CDR.
+                        Greater = true,
+                    };
+                    imagem.Resize(geometria);
+                }
+                imagem.Format = MagickFormat.Png;
+                imagem.Write(caminhoSaida);
             }
         }
 

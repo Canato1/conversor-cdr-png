@@ -14,9 +14,9 @@ convertidos direto, sem precisar do CorelDRAW.
 
 ## Como usar
 
-1. Baixe os dois arquivos abaixo e coloque-os **na mesma pasta**:
-   - `ConversorCDR.exe`
-   - `VGCoreInterop.dll`
+1. Baixe o `ConversorCDR.exe` da aba [Releases](../../releases) — é um
+   arquivo único, não precisa de mais nada na pasta nem de .NET instalado
+   na máquina.
 2. Dê duplo-clique em `ConversorCDR.exe`.
 3. Escolha o que converter:
    - **Somente TIFF/TIFF** — não abre o CorelDRAW. Pode rodar com o
@@ -47,8 +47,9 @@ pros TIF/TIFF convertidos.
 
 ## Observações
 
-- O `VGCoreInterop.dll` é obrigatório e precisa estar sempre na mesma pasta
-  do `.exe` (mesmo que a pasta só tenha TIF/TIFF).
+- TIFF em CMYK (comum em arquivo de gráfica/impressão exportado do
+  CorelDRAW) agora converte normalmente — antes dava erro
+  "Parâmetro inválido" porque o Windows não lê TIFF em CMYK.
 - A primeira execução com arquivos `.cdr` pode abrir o CorelDRAW em segundo
   plano — isso é esperado, é ele quem faz essa conversão de verdade.
 
