@@ -25,6 +25,112 @@ using VGCoreInterop;
 
 namespace ConversorCDR
 {
+    // Paleta única da "Carta Celeste" — mantém o visual consistente entre a
+    // janela principal e o campo de progresso, num só lugar pra mudar.
+    internal static class Tema
+    {
+        // Totalmente qualificado porque VGCoreInterop (interop do CorelDRAW,
+        // usado em ConverterCdr) também define um tipo "Color" próprio.
+        public static readonly System.Drawing.Color Fundo = System.Drawing.Color.FromArgb(23, 31, 41);
+        public static readonly System.Drawing.Color TextoPrincipal = System.Drawing.Color.FromArgb(230, 232, 236);
+        public static readonly System.Drawing.Color TextoMuted = System.Drawing.Color.FromArgb(92, 103, 120);
+        public static readonly System.Drawing.Color TextoFraco = System.Drawing.Color.FromArgb(74, 85, 102);
+        public static readonly System.Drawing.Color Linha = System.Drawing.Color.FromArgb(43, 52, 66);
+        public static readonly System.Drawing.Color Pendente = System.Drawing.Color.FromArgb(58, 68, 82);
+        public static readonly System.Drawing.Color Ambar = System.Drawing.Color.FromArgb(217, 164, 65);
+        public static readonly System.Drawing.Color Concluido = System.Drawing.Color.FromArgb(143, 179, 255);
+    }
+
+    internal enum EstadoArquivo { Pendente, Convertendo, Concluido, Falhou }
+
+    /// <summary>
+    /// O "gesto de assinatura" da Carta Celeste: em vez de uma barra reta, cada
+    /// arquivo da leva vira um ponto num campo, ligados em sequência por linhas
+    /// finas — como as linhas de uma carta de navegação noturna. Posição de
+    /// cada ponto é sorteada com seed fixa, então o "céu" de uma leva de N
+    /// arquivos é sempre o mesmo entre uma rodada e outra.
+    /// </summary>
+    internal sealed class CampoProgresso : System.Windows.Forms.Control
+    {
+        private EstadoArquivo[] estados = new EstadoArquivo[0];
+        private PointF[] posicoes = new PointF[0];
+
+        public CampoProgresso()
+        {
+            DoubleBuffered = true;
+            BackColor = Tema.Fundo;
+        }
+
+        public void Inicializar(int total)
+        {
+            estados = new EstadoArquivo[total];
+            posicoes = new PointF[total];
+            var sorteio = new Random(12345);
+            for (int i = 0; i < total; i++)
+            {
+                // Margem de 0.12..0.88 pra nenhum ponto nascer colado na borda.
+                posicoes[i] = new PointF(
+                    0.12f + (float)sorteio.NextDouble() * 0.76f,
+                    0.15f + (float)sorteio.NextDouble() * 0.70f);
+            }
+            Invalidate();
+        }
+
+        public void AtualizarEstado(int indice, EstadoArquivo estado)
+        {
+            if (indice < 0 || indice >= estados.Length) return;
+            estados[indice] = estado;
+            Invalidate();
+        }
+
+        private PointF Posicao(int i)
+        {
+            float margem = 16f;
+            float largura = Math.Max(Width - margem * 2, 1f);
+            float altura = Math.Max(Height - margem * 2, 1f);
+            return new PointF(margem + posicoes[i].X * largura, margem + posicoes[i].Y * altura);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (posicoes.Length == 0) return;
+
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+            using (var caneta = new Pen(Tema.Linha, 1f))
+            {
+                for (int i = 1; i < posicoes.Length; i++)
+                {
+                    g.DrawLine(caneta, Posicao(i - 1), Posicao(i));
+                }
+            }
+
+            for (int i = 0; i < posicoes.Length; i++)
+            {
+                var p = Posicao(i);
+                float r = 5f;
+                switch (estados[i])
+                {
+                    case EstadoArquivo.Pendente:
+                        using (var b = new SolidBrush(Tema.Pendente)) g.FillEllipse(b, p.X - r, p.Y - r, r * 2, r * 2);
+                        break;
+                    case EstadoArquivo.Convertendo:
+                        using (var b = new SolidBrush(Tema.Ambar)) g.FillEllipse(b, p.X - r, p.Y - r, r * 2, r * 2);
+                        break;
+                    case EstadoArquivo.Concluido:
+                        using (var b = new SolidBrush(Tema.Concluido)) g.FillEllipse(b, p.X - r, p.Y - r, r * 2, r * 2);
+                        break;
+                    case EstadoArquivo.Falhou:
+                        r = 6f;
+                        using (var caneta2 = new Pen(Tema.Ambar, 2f)) g.DrawEllipse(caneta2, p.X - r, p.Y - r, r * 2, r * 2);
+                        break;
+                }
+            }
+        }
+    }
+
     public class MainForm : Form
     {
         // Mesmo limite usado no servidor (ver IMAGEM_MAX_PX em
@@ -34,7 +140,7 @@ namespace ConversorCDR
         private const int TAMANHO_SITE_PX = 600;
 
         private TextBox log;
-        private ProgressBar progress;
+        private CampoProgresso campoProgresso;
         private Label labelProgresso;
         private Button btnIniciar;
         private Button btnCancelar;
@@ -44,12 +150,24 @@ namespace ConversorCDR
         private RadioButton rbSomenteTiff;
         private RadioButton rbSomenteCdr;
 
+        // Radio button "selecionado" vira âmbar+negrito, os outros ficam em
+        // tom apagado — é o equivalente, com controles nativos do Windows, ao
+        // destaque de seleção dos mockups (nunca um controle customizado).
+        private static void EstilizarRadio(object sender, EventArgs e)
+        {
+            var rb = (RadioButton)sender;
+            rb.ForeColor = rb.Checked ? Tema.Ambar : Tema.TextoMuted;
+            rb.Font = new Font(rb.Font, rb.Checked ? FontStyle.Bold : FontStyle.Regular);
+        }
+
         public MainForm()
         {
             Text = "Conversor de Imagens para PNG - Desenvolvido por Enrique Canato";
             Width = 640;
-            Height = 510;
+            Height = 540;
             StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Tema.Fundo;
+            ForeColor = Tema.TextoPrincipal;
 
             log = new TextBox
             {
@@ -57,19 +175,46 @@ namespace ConversorCDR
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
                 Dock = DockStyle.Fill,
-                Font = new System.Drawing.Font("Consolas", 9)
+                Font = new Font("Consolas", 9),
+                BackColor = Tema.Fundo,
+                ForeColor = Tema.TextoPrincipal,
+                BorderStyle = BorderStyle.FixedSingle
             };
             labelProgresso = new Label
             {
                 Text = "",
                 Dock = DockStyle.Bottom,
                 Height = 20,
-                TextAlign = System.Drawing.ContentAlignment.MiddleCenter
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Consolas", 9),
+                ForeColor = Tema.TextoMuted,
+                BackColor = Tema.Fundo
             };
-            progress = new ProgressBar { Dock = DockStyle.Bottom, Height = 24 };
-            btnIniciar = new Button { Text = "Selecionar pastas e converter", Width = 480, Height = 40 };
+            campoProgresso = new CampoProgresso { Dock = DockStyle.Bottom, Height = 110 };
+            btnIniciar = new Button
+            {
+                Text = "Selecionar pastas e converter",
+                Width = 480,
+                Height = 40,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Tema.Ambar,
+                ForeColor = Tema.Fundo,
+                Font = new Font("Segoe UI", 9, FontStyle.Bold)
+            };
+            btnIniciar.FlatAppearance.BorderSize = 0;
             btnIniciar.Click += BtnIniciar_Click;
-            btnCancelar = new Button { Text = "Cancelar", Width = 100, Height = 40, Enabled = false, Margin = new Padding(8, 0, 0, 0) };
+            btnCancelar = new Button
+            {
+                Text = "Cancelar",
+                Width = 100,
+                Height = 40,
+                Enabled = false,
+                Margin = new Padding(8, 0, 0, 0),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Tema.Fundo,
+                ForeColor = Tema.TextoPrincipal
+            };
+            btnCancelar.FlatAppearance.BorderColor = Tema.Linha;
             btnCancelar.Click += (s, e) =>
             {
                 cancelado = true;
@@ -80,7 +225,8 @@ namespace ConversorCDR
             {
                 Dock = DockStyle.Top,
                 Height = 40,
-                FlowDirection = FlowDirection.LeftToRight
+                FlowDirection = FlowDirection.LeftToRight,
+                BackColor = Tema.Fundo
             };
             painelBotoes.Controls.Add(btnIniciar);
             painelBotoes.Controls.Add(btnCancelar);
@@ -90,9 +236,10 @@ namespace ConversorCDR
                 Text = "Desenvolvido por Enrique Canato",
                 Dock = DockStyle.Bottom,
                 Height = 20,
-                TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
-                Font = new System.Drawing.Font("Segoe UI", 8, System.Drawing.FontStyle.Italic),
-                ForeColor = System.Drawing.Color.DimGray
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Segoe UI", 8, FontStyle.Italic),
+                ForeColor = Tema.TextoFraco,
+                BackColor = Tema.Fundo
             };
 
             var instrucoes = new Label
@@ -101,8 +248,10 @@ namespace ConversorCDR
                      + "pasta com os arquivos, em seguida a pasta de destino onde os .png convertidos serao salvos.",
                 Dock = DockStyle.Top,
                 Height = 44,
-                TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
-                Padding = new Padding(10, 0, 10, 0)
+                TextAlign = ContentAlignment.MiddleCenter,
+                Padding = new Padding(10, 0, 10, 0),
+                ForeColor = Tema.TextoPrincipal,
+                BackColor = Tema.Fundo
             };
 
             // Separado assim porque o CDR precisa abrir o CorelDRAW (via
@@ -114,19 +263,24 @@ namespace ConversorCDR
             {
                 Text = "TIFF, PNG, JPG/JPEG (não abre o CorelDRAW — pode rodar com o desenhista trabalhando)",
                 Checked = true,
-                AutoSize = true
+                AutoSize = true,
+                BackColor = Tema.Fundo
             };
             rbSomenteCdr = new RadioButton
             {
                 Text = "Somente CDR (abre o CorelDRAW — rodar sozinho, sem ninguém usando o Corel)",
-                AutoSize = true
+                AutoSize = true,
+                BackColor = Tema.Fundo
             };
+            rbSomenteTiff.CheckedChanged += EstilizarRadio;
+            rbSomenteCdr.CheckedChanged += EstilizarRadio;
             var painelTipo = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
                 Height = 50,
                 FlowDirection = FlowDirection.TopDown,
-                Padding = new Padding(10, 4, 10, 4)
+                Padding = new Padding(10, 4, 10, 4),
+                BackColor = Tema.Fundo
             };
             painelTipo.Controls.Add(rbSomenteTiff);
             painelTipo.Controls.Add(rbSomenteCdr);
@@ -135,28 +289,41 @@ namespace ConversorCDR
             {
                 Text = "Qualidade máxima (sem redimensionar)",
                 Checked = true,
-                AutoSize = true
+                AutoSize = true,
+                BackColor = Tema.Fundo
             };
             rbTamanhoSite = new RadioButton
             {
                 Text = string.Format("Tamanho do site (redimensiona pra {0}x{0})", TAMANHO_SITE_PX),
-                AutoSize = true
+                AutoSize = true,
+                BackColor = Tema.Fundo
             };
+            rbQualidadeMaxima.CheckedChanged += EstilizarRadio;
+            rbTamanhoSite.CheckedChanged += EstilizarRadio;
             var painelQualidade = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
                 Height = 30,
                 FlowDirection = FlowDirection.LeftToRight,
-                Padding = new Padding(10, 4, 10, 4)
+                Padding = new Padding(10, 4, 10, 4),
+                BackColor = Tema.Fundo
             };
             rbTamanhoSite.Margin = new Padding(16, 3, 3, 3);
             painelQualidade.Controls.Add(rbQualidadeMaxima);
             painelQualidade.Controls.Add(rbTamanhoSite);
 
+            // Dispara manualmente o estilo inicial (checked=true já setado
+            // acima, antes do evento ser assinado) pras opções padrão
+            // nascerem já destacadas em âmbar, sem esperar o usuário clicar.
+            EstilizarRadio(rbSomenteTiff, EventArgs.Empty);
+            EstilizarRadio(rbSomenteCdr, EventArgs.Empty);
+            EstilizarRadio(rbQualidadeMaxima, EventArgs.Empty);
+            EstilizarRadio(rbTamanhoSite, EventArgs.Empty);
+
             Controls.Add(log);
             Controls.Add(labelProgresso);
             Controls.Add(rodape);
-            Controls.Add(progress);
+            Controls.Add(campoProgresso);
             Controls.Add(painelTipo);
             Controls.Add(painelQualidade);
             Controls.Add(painelBotoes);
@@ -386,9 +553,7 @@ namespace ConversorCDR
                 ? extensoesRaster.SelectMany(padrao => Directory.GetFiles(pastaOrigem, padrao)).Distinct().ToArray()
                 : new string[0];
 
-            progress.Minimum = 0;
-            progress.Maximum = Math.Max(cdrs.Length + imagensRaster.Length, 1);
-            progress.Value = 0;
+            campoProgresso.Inicializar(cdrs.Length + imagensRaster.Length);
 
             Log(somenteTiff
                 ? string.Format("Modo: TIFF/PNG/JPG/JPEG — encontrados {0} arquivo(s).", imagensRaster.Length)
@@ -433,18 +598,20 @@ namespace ConversorCDR
                 string nome = Path.GetFileName(caminho);
                 string saida = Path.Combine(pastaDestino, Path.GetFileNameWithoutExtension(caminho) + extensaoSaida);
                 labelProgresso.Text = string.Format("Arquivo {0} de {1} — {2}", atual, total, nome);
+                campoProgresso.AtualizarEstado(atual - 1, EstadoArquivo.Convertendo);
                 Log("Convertendo " + nome + "...");
                 try
                 {
                     ConverterCdr(app, caminho, saida, redimensionarParaSite);
                     convertidos++;
+                    campoProgresso.AtualizarEstado(atual - 1, EstadoArquivo.Concluido);
                     Log("  OK -> " + Path.GetFileName(saida));
                 }
                 catch (Exception ex)
                 {
+                    campoProgresso.AtualizarEstado(atual - 1, EstadoArquivo.Falhou);
                     Log("  FALHOU: " + ex.Message);
                 }
-                progress.Value++;
             }
 
             // TIFF/PNG/JPG/JPEG agora correm juntos nesta mesma pasta: um
@@ -460,22 +627,25 @@ namespace ConversorCDR
                 string nome = Path.GetFileName(caminho);
                 string saida = Path.Combine(pastaDestino, Path.GetFileNameWithoutExtension(caminho) + extensaoSaida);
                 labelProgresso.Text = string.Format("Arquivo {0} de {1} — {2}", atual, total, nome);
+                campoProgresso.AtualizarEstado(atual - 1, EstadoArquivo.Convertendo);
                 Log("Convertendo " + nome + "...");
                 if (!nomesGerados.Add(Path.GetFileName(saida)))
                 {
+                    campoProgresso.AtualizarEstado(atual - 1, EstadoArquivo.Falhou);
                     Log("  PULADO: já existe \"" + Path.GetFileName(saida) + "\" gerado por outro arquivo desta mesma leva "
                         + "(mesmo nome, extensão de origem diferente) — renomeie um dos dois antes de converter.");
-                    progress.Value++;
                     continue;
                 }
                 try
                 {
                     SalvarImagemFinal(caminho, saida, redimensionarParaSite);
                     convertidos++;
+                    campoProgresso.AtualizarEstado(atual - 1, EstadoArquivo.Concluido);
                     Log("  OK -> " + Path.GetFileName(saida));
                 }
                 catch (Exception ex)
                 {
+                    campoProgresso.AtualizarEstado(atual - 1, EstadoArquivo.Falhou);
                     // DescreverTiff só faz sentido pro formato TIFF (lê o cabeçalho
                     // IFD específico dele) — pra PNG/JPG o erro já vem claro do
                     // Magick.NET sozinho, sem diagnóstico extra.
@@ -483,7 +653,6 @@ namespace ConversorCDR
                         || nome.EndsWith(".tiff", StringComparison.OrdinalIgnoreCase);
                     Log("  FALHOU: " + ex.Message + (ehTiff ? " [" + DescreverTiff(caminho) + "]" : ""));
                 }
-                progress.Value++;
             }
 
             if (app != null)
